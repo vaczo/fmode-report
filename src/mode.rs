@@ -1,4 +1,4 @@
-//! Permission bit parsing and normalization.
+//! Permission bit parsing, normalization, and symbolic rendering.
 
 pub const PERM_MASK: u32 = 0o777;
 pub const SPECIAL_MASK: u32 = 0o7000;
@@ -71,6 +71,29 @@ impl Mode {
     pub fn octal(&self) -> String {
         format!("{:04o}", self.bits)
     }
+
+    pub fn symbolic(&self) -> String {
+        let mut out = String::with_capacity(9);
+        let triplets = [
+            (0o400, 0o200, 0o100, 0o4000),
+            (0o040, 0o020, 0o010, 0o2000),
+            (0o004, 0o002, 0o001, 0o1000),
+        ];
+        for (index, (read, write, exec, special)) in triplets.iter().enumerate() {
+            out.push(if self.bits & read != 0 { 'r' } else { '-' });
+            out.push(if self.bits & write != 0 { 'w' } else { '-' });
+            let executable = self.bits & exec != 0;
+            let flagged = self.bits & special != 0;
+            let is_sticky = index == 2;
+            out.push(match (executable, flagged) {
+                (true, true) => if is_sticky { 't' } else { 's' },
+                (false, true) => if is_sticky { 'T' } else { 'S' },
+                (true, false) => 'x',
+                (false, false) => '-',
+            });
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -90,6 +113,20 @@ mod tests {
         assert_eq!(Mode::from_octal("789"), Err(ModeError::BadDigit('8')));
         assert_eq!(Mode::from_octal("10000"), Err(ModeError::TooLong(5)));
         assert_eq!(Mode::from_bits(0o10000), Err(ModeError::OutOfRange(0o10000)));
+    }
+
+    #[test]
+    fn renders_symbolic_triplets() {
+        assert_eq!(Mode::from_octal("644").unwrap().symbolic(), "rw-r--r--");
+        assert_eq!(Mode::from_octal("755").unwrap().symbolic(), "rwxr-xr-x");
+        assert_eq!(Mode::from_octal("000").unwrap().symbolic(), "---------");
+    }
+
+    #[test]
+    fn renders_special_bits() {
+        assert_eq!(Mode::from_octal("4755").unwrap().symbolic(), "rwsr-xr-x");
+        assert_eq!(Mode::from_octal("2644").unwrap().symbolic(), "rw-r-Sr--");
+        assert_eq!(Mode::from_octal("1777").unwrap().symbolic(), "rwxrwxrwt");
     }
 
     #[test]
